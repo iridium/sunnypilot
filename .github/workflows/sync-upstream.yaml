@@ -1,0 +1,77 @@
+name: sync upstream
+
+# Keeps this fork (and the opendbc fork it pins) rebased onto upstream sunnypilot.
+# Needs a repository secret SYNC_TOKEN: a fine-grained personal access token for
+# iridium/sunnypilot and iridium/sunnypilot-opendbc with "Contents: read and write"
+# and "Workflows: read and write" (upstream changes workflow files, which the
+# default GITHUB_TOKEN is not allowed to push).
+
+on:
+  schedule:
+    - cron: '0 11 * * *'  # daily, 11:00 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Rebase and test, but do not push
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GIT_LFS_SKIP_SMUDGE: 1
+  SP_BRANCH: master
+  ODBC_BRANCH: ford-edge-mk2
+  ODBC_FORK: iridium/sunnypilot-opendbc
+
+jobs:
+  sync:
+    if: github.repository == 'iridium/sunnypilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check SYNC_TOKEN
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::error::SYNC_TOKEN secret is not set. See the comment at the top of sync-upstream.yaml."
+            exit 1
+          fi
+
+      - name: Checkout sunnypilot fork
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SP_BRANCH }}
+          path: sp
+          token: ${{ secrets.SYNC_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          submodules: false
+          lfs: false
+
+      - name: Checkout opendbc fork
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ODBC_FORK }}
+          ref: ${{ env.ODBC_BRANCH }}
+          path: odbc
+          token: ${{ secrets.SYNC_TOKEN }}
+          fetch-depth: 0
+
+      - name: Rebase, test and push
+        env:
+          SP_DIR: ${{ github.workspace }}/sp
+          ODBC_DIR: ${{ github.workspace }}/odbc
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # run a copy: the rebase rewrites the checkout the script lives in
+          cp sp/.github/workflows/sync-upstream/sync.sh "$RUNNER_TEMP/sync.sh"
+          bash "$RUNNER_TEMP/sync.sh"
